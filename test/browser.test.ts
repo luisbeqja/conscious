@@ -128,6 +128,36 @@ describe("the commit guard", () => {
         expect(clickIsCommit(element({ name: "Autorizzo l'addebito" }))).toBeDefined();
         expect(clickIsCommit(element({ name: "Autorizzo il pagamento" }))).toBeDefined();
     });
+
+    it("waits for the user's yes before booking at a public office or sending them a declaration", () => {
+        // Agenda Passaporto books with "Salva Appuntamento"; ANPR sends a change of residence with "Invio dichiarazione".
+        expect(clickIsCommit(element({ name: "Salva Appuntamento" }))).toContain('"salva appuntamento"');
+        expect(clickIsCommit(element({ name: "Conferma l'appuntamento" }))).toBeDefined();
+        expect(clickIsCommit(element({ name: "Invio dichiarazione" }))).toContain('"invio"');
+        expect(clickIsCommit(element({ name: "Invio dichiarazione per convalida" }))).toBeDefined();
+        expect(clickIsDeclaration(element({ name: "Convalida dichiarazione" }))).toBeDefined();
+        // Saving a form section or moving on stays the agent's.
+        for (const label of ["Salva", "Salva i dati e vai Avanti", "Continua", "Indietro", "Scegli la sede"]) {
+            expect(clickIsCommit(element({ name: label })), label).toBeUndefined();
+            expect(clickIsDeclaration(element({ name: label })), label).toBeUndefined();
+        }
+    });
+
+    it("leaves to the user the questions only they can answer about themselves, as on a passport application", () => {
+        for (const group of ["Ha Figli Minori", "Motivi Ostativi alla Richiesta del Passaporto"]) {
+            for (const answer of ["Si", "No"]) {
+                expect(
+                    clickIsDeclaration(element({ tag: "input", type: "radio", name: answer, group })),
+                    `${group}: ${answer}`,
+                ).toContain(group);
+            }
+        }
+        // The rest of that form is plain data the agent may fill in.
+        expect(clickIsDeclaration(element({ tag: "input", type: "radio", name: "M", group: "Sesso" }))).toBeUndefined();
+        expect(
+            clickIsDeclaration(element({ tag: "input", type: "radio", name: "Ritiro presso Ufficio Passaporti" })),
+        ).toBeUndefined();
+    });
 });
 
 /** A tab made of a script: each ref is an element, each step is recorded. */
@@ -344,6 +374,18 @@ describe("the browser tools", () => {
         // Another site has no guide.
         const other = await call("browser_open_page", { url: "https://www.ryanair.com/" });
         expect((other.data as { siteGuide?: string }).siteGuide).toBeUndefined();
+    });
+
+    it("has a guide for booking a passport appointment, which leaves the booking click to the user", async () => {
+        const { call } = setUp(new FakeTab());
+        const page = await call("browser_open_page", {
+            url: "https://passaportonline.poliziadistato.it/cittadino/a/sc/wizardAppuntamentoCittadino/home",
+        });
+        expect((page.data as { siteGuide?: string }).siteGuide).toMatch(/browser_read_site_guide site="passaporto"/);
+        const guide = await call("browser_read_site_guide", { site: "passaporto" });
+        const text = (guide.data as { guide: string }).guide;
+        expect(text).toContain("Salva Appuntamento");
+        expect(text).toContain("Motivi Ostativi");
     });
 
     it("saves the file a button makes the page download, as the Anagrafe does with its PDFs", async () => {
