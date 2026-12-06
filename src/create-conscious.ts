@@ -38,6 +38,7 @@ import { openImap } from "./mail/imap.js";
 import { McpSignIn, McpUserServers } from "./mcp/sign-in.js";
 import { FileMemoryStore, type MemoryStore, SandboxMemoryStore } from "./memory/memory.js";
 import { createLangfuseTracer } from "./observability/langfuse.js";
+import { bothTracers, LiveFeed } from "./observability/live-feed.js";
 import { fetchTransport } from "./plugins/broker.js";
 import { manifestProblems } from "./plugins/manifest.js";
 import { loadPluginFolder, type PluginDeps, pluginCapabilities } from "./plugins/plugins.js";
@@ -78,6 +79,8 @@ export const createConscious = (config: Config, notify: Notify, extra: readonly 
     // A browser per user, signed in through live views that the Vault's server relays.
     const browsers = config.browser && sandboxes ? new E2BBrowsers(config.browser) : undefined;
     const liveViews = browsers ? new LiveViews(config.vault.publicUrl) : undefined;
+    /** What the agent does, live, for a screen beside it (a demo). Only with a token. */
+    const liveFeed = config.liveFeedToken ? new LiveFeed() : undefined;
     // Background results reach the orchestrator their own way; everything else it hears about here.
     const sent = new SentLog();
     const say: Notify = (userId, text) => {
@@ -265,7 +268,7 @@ export const createConscious = (config: Config, notify: Notify, extra: readonly 
         sent,
         agents,
         reactor: config.reactions && createReactor(createModelRuntime(config.reactions)),
-        tracer: config.tracing && createLangfuseTracer(config.tracing),
+        tracer: bothTracers(config.tracing && createLangfuseTracer(config.tracing), liveFeed),
     });
     /** The Vault page. When a secret is saved, the user hears it in the chat. */
     const vaultPages = vaultHandler({
@@ -277,9 +280,11 @@ export const createConscious = (config: Config, notify: Notify, extra: readonly 
             say(userId, `${connector.name} is connected ✅ You can ask me about it now.`),
     });
     const showLiveView = liveViews && serveLiveView(liveViews);
+    const showLiveFeed = liveFeed && config.liveFeedToken ? liveFeed.serve(config.liveFeedToken) : undefined;
     /** The Vault's pages, and the live views of the users' browsers beside them. */
     const vaultPage: RequestListener = (request, response) => {
         if (showLiveView?.(request, response)) return;
+        if (showLiveFeed?.(request, response)) return;
         if (macs?.serve(request, response)) return;
         return vaultPages(request, response);
     };

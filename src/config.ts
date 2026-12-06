@@ -29,6 +29,8 @@ export interface Config {
     sandbox?: E2BOptions;
     /** Langfuse, to trace every run. */
     tracing?: LangfuseConfig;
+    /** The token that opens /live/events, a live stream of what the agent does. Unset turns it off. */
+    liveFeedToken?: string;
     /** A real browser per user, on an E2B desktop computer. Needs `sandbox` for the files it saves. */
     browser?: E2BBrowserOptions;
     /** MCP servers from the repo's catalog that this install connects to. */
@@ -150,6 +152,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
         },
         sandbox: loadSandboxConfig(env),
         tracing: loadTracingConfig(env),
+        liveFeedToken: loadLiveFeedToken(env),
         browser: loadBrowserConfig(env),
         mcpServers: selectServers(readCatalog(), env.CONSCIOUS_MCP_SERVERS),
         shop: env.CONSCIOUS_SHOP !== "false",
@@ -269,6 +272,15 @@ const loadSearchConfig = (env: NodeJS.ProcessEnv): SearchConfig => {
     if (provider === "searxng") return { provider, url: required(env, "CONSCIOUS_SEARXNG_URL") };
     if (provider === "duckduckgo") return { provider };
     throw new Error(`CONSCIOUS_SEARCH must be "duckduckgo", "brave" or "searxng", not "${provider}"`);
+};
+
+/** The live feed's token: long enough that nobody guesses it, or the feed stays off. */
+const loadLiveFeedToken = (env: NodeJS.ProcessEnv): string | undefined => {
+    const token = env.CONSCIOUS_LIVE_FEED_TOKEN?.trim();
+    if (!token) return undefined;
+    if (token.length < 24)
+        throw new Error("CONSCIOUS_LIVE_FEED_TOKEN must be at least 24 characters (openssl rand -hex 24)");
+    return token;
 };
 
 /** Langfuse, when its keys are set: every run traced there. */
