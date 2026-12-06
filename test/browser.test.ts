@@ -539,6 +539,18 @@ describe("the browser tools", () => {
         );
     });
 
+    it("gets to the SPID provider itself on an office it has a guide for, instead of handing over the office's page", async () => {
+        const tab = new FakeTab();
+        const { call } = setUp(tab);
+        await expect(
+            call("browser_ask_user_to_sign_in", {
+                site: "Agenda Passaporto",
+                url: "https://passaportonline.poliziadistato.it/cittadino/n/sc/loginCittadino",
+            }),
+        ).rejects.toThrow(/browser_open_page.*site_guide site="passaporto".*browser_ask_user_to_approve_in_app/);
+        expect(tab.steps).toEqual([]);
+    });
+
     it("asks the user to sign in through a private link to the browser, on the sign-in page", async () => {
         const tab = new FakeTab();
         const { call, views } = setUp(tab);

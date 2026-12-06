@@ -15,7 +15,7 @@ Where an Italian citizen books the appointment to apply for, or renew, a passpor
 
 ## Sign in
 
-1. Open `https://passaportonline.poliziadistato.it/cittadino/n/sc/loginCittadino`. Close the notice with "OK", click "Entra con SPID", then the user's provider ("Accedi a SPID con Poste").
+1. Do it yourself, without browser_ask_user_to_sign_in: open `https://passaportonline.poliziadistato.it/cittadino/n/sc/loginCittadino` with browser_open_page, close the notice with "OK", click "Entra con SPID", then the user's provider ("Accedi a SPID con Poste"). The provider's address carries a one-time state, so there is no direct link to open instead.
 2. On Poste ID's page, use browser_ask_user_to_approve_in_app.
 3. You land on "Ciao <NAME>!" with their appointments. "Nuova richiesta" → "Passaporto Elettronico" opens the wizard: `https://passaportonline.poliziadistato.it/cittadino/a/sc/wizardAppuntamentoCittadino/home`.
 

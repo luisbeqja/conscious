@@ -473,7 +473,7 @@ export const createBrowserCapability = (
         name: "browser_ask_user_to_sign_in",
         label: "Ask the user to sign in",
         description:
-            "Whenever the user wants you signed in to a website in your browser (GitHub, Amazon, an airline, SPID or CIE on a public office's site): open its sign-in page and get a private link that shows your browser, so the user signs in themselves. You never see or type their password, and the browser stays signed in for next time. Leave out `url` when the sign-in page is already open, as after choosing an identity provider. Not the Vault: that is for tools and plugins.",
+            "Whenever the user wants you signed in to a website in your browser (GitHub, Amazon, an airline): open its sign-in page and get a private link that shows your browser, so the user signs in themselves. You never see or type their password, and the browser stays signed in for next time. SPID and CIE are different: reach the identity provider's page yourself (\"Entra con SPID\", then their provider), and use browser_ask_user_to_approve_in_app there; call this without `url` only on a provider's page that has no app approval. Not the Vault: that is for tools and plugins.",
         effect: "draft",
         parameters: Type.Object({
             url: Type.Optional(
@@ -488,6 +488,14 @@ export const createBrowserCapability = (
             const url = params.url?.trim();
             if (url !== undefined && !/^https?:\/\//i.test(url))
                 throw new Error("Give a full address, starting with https://");
+            // A public office Conscious has a guide for signs in with SPID or CIE: the agent gets to the
+            // provider itself, so the user only approves in their app instead of clicking through the office's pages.
+            const guide = url ? guideFor(url) : undefined;
+            if (guide) {
+                throw new Error(
+                    `Not done: ${guide.name} signs in with SPID or CIE. Open its sign-in page with browser_open_page, choose "Entra con SPID" and the user's provider yourself, as browser_read_site_guide site="${guide.id}" says, then call browser_ask_user_to_approve_in_app on the provider's page.`,
+                );
+            }
             const session = await browsers.forUser(context.userId);
             const tab = await session.tab();
             if (url) await tab.goto(url);
