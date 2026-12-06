@@ -321,6 +321,16 @@ Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (from a [Langfuse](https://l
 - **Only names, timings and costs.** With `LANGFUSE_CONTENT=false`, nothing anyone wrote or a tool returned leaves your install.
 - `LANGFUSE_BASE_URL` is `https://cloud.langfuse.com` (EU) by default; set it for the US cloud or your own Langfuse. `LANGFUSE_TRACING_ENVIRONMENT` labels the traces, e.g. `production`.
 
+## Watch the agent live
+
+Langfuse shows a step 10 to 20 seconds after it ends, and its API answers 30 requests a minute: too slow for a screen beside a demo. Set `CONSCIOUS_LIVE_FEED_TOKEN` (24 characters or more: `openssl rand -hex 24`) and `GET <CONSCIOUS_PUBLIC_URL>/live/events`, with `Authorization: Bearer <token>`, streams every run as it happens, as Server-Sent Events:
+
+- `run_start`, `turn_end` (the turn's cost and tokens), `tool_start`, `tool_end`, `run_end`.
+- A click the guard refused comes with its label and why: `"refused": {"label": "Salva Appuntamento", "kind": "commit", "why": "…"}`.
+- Only what is safe on a big screen: the tool's name, the address a page opens (without its query) and what the agent searches for. Never what it types, reads or sends. The user is a hash.
+
+Nothing is kept: with nobody watching, the events go nowhere. Without the token the feed is off.
+
 ## Check it
 
 ```bash
