@@ -64,10 +64,19 @@ const COMMIT_WORDS = [
     "prenota",
     "prenota ora",
     "conferma prenotazione",
+    "conferma la prenotazione",
+    // Booking an appointment at a public office: on Agenda Passaporto the last button is "Salva Appuntamento".
+    "salva appuntamento",
+    "salva prenotazione",
+    "conferma appuntamento",
+    "conferma l'appuntamento",
     "annulla prenotazione",
     "annulla ordine",
     "disdici",
     "invia",
+    // "Invio dichiarazione" sends a change of residence to the comune.
+    "invio",
+    "trasmetti",
     "pubblica",
     "elimina",
     "bonifico",
@@ -136,6 +145,15 @@ const DECLARATION_WORDS = [
     "dichiaro",
     "esenzione",
     "esente",
+    "convalida dichiarazione",
+    // Questions only the user can answer about themselves, as on a passport application: whether
+    // they have minor children, whether anything in the law stops them from having one.
+    "figli minori",
+    "motivi ostativi",
+    "condanne",
+    "carichi pendenti",
+    "procedimenti penali",
+    "precedenti penali",
     // English
     "i declare",
 ];

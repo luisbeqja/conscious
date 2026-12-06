@@ -138,6 +138,31 @@ export class PlaywrightTab implements BrowserTab {
                     controlRole === "checkbox")
                     ? control
                     : undefined;
+            // Many sites ask the question in a plain label beside the options ("Si", "No", "Ha Figli Minori"):
+            // the text of the smallest box around all the options of a radio group, without their own labels.
+            // Inline and unnamed: a named function here would not survive being sent to the page.
+            const besideOptions = ((option: Element | undefined): string => {
+                const groupName = option?.getAttribute("name");
+                if (!option || !groupName) return "";
+                const options = Array.from(option.ownerDocument.getElementsByName(groupName));
+                if (options.length < 2) return "";
+                const ids = new Set(options.map((other) => other.id).filter(Boolean));
+                let box = option.parentElement;
+                for (let depth = 0; box && depth < 4; depth++, box = box.parentElement) {
+                    const around = box;
+                    if (!options.every((other) => around.contains(other))) continue;
+                    // A box that holds other fields too is the whole form, not this question.
+                    const fields = Array.from(around.querySelectorAll("input,select,textarea,button"));
+                    if (fields.some((field) => !options.includes(field as HTMLElement))) return "";
+                    const copy = around.cloneNode(true) as HTMLElement;
+                    for (const label of Array.from(copy.querySelectorAll("label"))) {
+                        if (ids.has(label.htmlFor) || label.querySelector("input")) label.remove();
+                    }
+                    const rest = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+                    if (rest) return rest;
+                }
+                return "";
+            })(choice);
             // A checkbox or radio says what it means only in its label: "Conferma la presa visione…".
             const labels = Array.from(input.labels ?? [])
                 .map((label) => label.innerText)
@@ -167,6 +192,7 @@ export class PlaywrightTab implements BrowserTab {
                     ? (
                           choice.closest("fieldset")?.querySelector("legend")?.textContent ||
                           choice.closest("[role=radiogroup],[role=group]")?.getAttribute("aria-label") ||
+                          besideOptions ||
                           ""
                       )
                           .trim()
