@@ -202,7 +202,7 @@ export const createComposioCapability = (
             ...(appAllowed("googlecalendar")
                 ? [
                       defineTool({
-                          name: "calendar_add_block",
+                          name: "composio_add_calendar_block",
                           label: "Block time in the calendar",
                           description:
                               "Put a block of time in the user's own Google Calendar, only theirs: no guests, no invitations, no video call. For a reminder to do something at a set time (book when an office opens, call someone). Ask first, and call it once they said yes.",
