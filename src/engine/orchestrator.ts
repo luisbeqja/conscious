@@ -29,7 +29,7 @@ import {
     renderRecentChat,
 } from "../prompts/prompts.js";
 import { loadOlderNotes, OLDER_NOTES } from "../sandbox/memory.js";
-import type { SandboxProvider } from "../sandbox/sandbox.js";
+import type { Sandbox, SandboxProvider } from "../sandbox/sandbox.js";
 import type { Reminder, Scheduler } from "../scheduler/scheduler.js";
 import type { SkillLibrary } from "../skills/library.js";
 import { withoutOldPages } from "./context.js";
@@ -115,6 +115,10 @@ export interface SendOptions {
     /** What the run is called in traces: a message unless said otherwise. */
     traceName?: string;
 }
+
+/** Where a save point is kept on the user's computer, and what it holds (memory/ has the older notes too). */
+const SAVE_POINT = ".conscious/save-point.tgz";
+const SAVED = ["memory", AGENTS_DIR] as const;
 
 const FALLBACK = "Oops, something broke on my side. Try me again in a minute?";
 
@@ -219,6 +223,57 @@ export class Orchestrator {
         const next = previous.catch(() => {}).then(() => this.deps.store.save(userId, []));
         this.queues.set(userId, next);
         return next;
+    }
+
+    /**
+     * Keeps what Conscious knows now (memory, older notes and agents) as a save point on the user's
+     * computer, to come back to with `rewind`. The conversation is not kept: a rewind starts it empty.
+     * One save point per user; a new one replaces it. Waits for any answer in progress.
+     */
+    savePoint(userId: string): Promise<void> {
+        return this.afterAnswer(userId, async () => {
+            const sandbox = await this.computerOf(userId);
+            const saved = await sandbox.run(
+                `mkdir -p ${SAVED.join(" ")} .conscious && tar czf ${SAVE_POINT}.tmp ${SAVED.join(" ")} && mv ${SAVE_POINT}.tmp ${SAVE_POINT}`,
+            );
+            if (saved.exitCode !== 0) throw new Error(`could not keep the save point: ${saved.stderr}`);
+        });
+    }
+
+    /**
+     * Goes back to the save point, for a demo run again from the same start: memory, older notes and
+     * agents as they were saved, an empty conversation, no background work, and no sign-in watch going
+     * on with the old request. Reminders stay. False when there is no save point yet.
+     */
+    rewind(userId: string): Promise<boolean> {
+        return this.afterAnswer(userId, async () => {
+            const sandbox = await this.computerOf(userId);
+            if ((await sandbox.run(`test -f ${SAVE_POINT}`)).exitCode !== 0) return false;
+            const { background, sent, store } = this.deps;
+            for (const task of background.running(userId)) background.cancel(userId, task.id);
+            sent?.take(userId);
+            // A sign-in watch goes on only when the user has not written since it started.
+            this.lastMessage.set(userId, Date.now());
+            const back = await sandbox.run(
+                `tar tzf ${SAVE_POINT} > /dev/null && rm -rf ${SAVED.join(" ")} && tar xzf ${SAVE_POINT}`,
+            );
+            if (back.exitCode !== 0) throw new Error(`could not go back to the save point: ${back.stderr}`);
+            await store.save(userId, []);
+            return true;
+        });
+    }
+
+    /** Runs `job` once the answer in progress for the user is done, and before the next message. */
+    private afterAnswer<T>(userId: string, job: () => Promise<T>): Promise<T> {
+        const previous = this.queues.get(userId) ?? Promise.resolve();
+        const next = previous.catch(() => {}).then(job);
+        this.queues.set(userId, next);
+        return next;
+    }
+
+    private async computerOf(userId: string): Promise<Sandbox> {
+        if (!this.deps.sandboxes) throw new Error("save points need a computer (E2B)");
+        return this.deps.sandboxes.forUser(userId);
     }
 
     /**

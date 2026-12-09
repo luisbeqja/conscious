@@ -101,6 +101,10 @@ With `pnpm photon`, a `TELEGRAM_BOT_TOKEN` adds the bot next to WhatsApp and iMe
 
 Send `/new` (or `/nuova`) on Telegram or WhatsApp to start over with a clean context: what you said so far is set aside, and Conscious still remembers what it knows about you, your reminders and agents. In `pnpm chat`, `/reset` instead forgets everything.
 
+### Run a demo again from the same start
+
+Send `/savepoint` (or `/salva`) when Conscious knows what it should at the start of a demo. `/rewind` (or `/riavvolgi`) brings it back there: memory and agents as they were saved, a new conversation, background work stopped, and no sign-in it was waiting on goes on by itself. Reminders stay. The save point is one file on your computer (`.conscious/save-point.tgz`); a new `/savepoint` replaces it. It needs a computer (E2B).
+
 ### Invite friends
 
 Whoever is listed in the settings (`CONSCIOUS_ALLOWED_USERS`, `CONSCIOUS_TELEGRAM_USERS`, `CONSCIOUS_APP_USERS`) owns the install and can invite people from Telegram or WhatsApp:

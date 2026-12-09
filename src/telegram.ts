@@ -38,7 +38,7 @@ const invite = inviteCommands({
 });
 const linkMac =
     mac && macCommands({ ...mac, publicUrl: config.vault.publicUrl, isOwner: (userId) => owners.has(userId) });
-const conversation = conversationCommands(orchestrator);
+const conversation = conversationCommands(orchestrator, (userId, text) => notify(userId, text));
 const channel: TelegramChannel = new TelegramChannel(
     createTelegramApi(telegram.botToken),
     orchestrator,
