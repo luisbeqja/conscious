@@ -260,7 +260,8 @@ export class Orchestrator {
             const sandbox = await this.computerOf(userId);
             if ((await sandbox.run(`test -f ${SAVE_POINT}`)).exitCode !== 0) return false;
             const { background, sent, store } = this.deps;
-            for (const task of background.running(userId)) background.cancel(userId, task.id);
+            // Old jobs, running or finished, belong to the old run: the chat must not bring them up.
+            background.forget(userId);
             sent?.take(userId);
             // A sign-in watch goes on only when the user has not written since it started.
             this.lastMessage.set(userId, Date.now());

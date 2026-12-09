@@ -55,6 +55,26 @@ describe("BackgroundAgents", () => {
         expect(task.updates).toEqual([]);
     });
 
+    it("forgets a user's tasks, running or finished, and only theirs", async () => {
+        const agents = new BackgroundAgents(
+            (task, signal) =>
+                task.title === "quick"
+                    ? Promise.resolve("ok")
+                    : new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("x")))),
+            async () => {},
+            3,
+        );
+        agents.spawn("u1", { title: "quick", brief: "b" });
+        const slow = agents.spawn("u1", { title: "slow", brief: "b" });
+        agents.spawn("u2", { title: "slow", brief: "b" });
+        await vi.waitFor(() => expect(agents.list("u1").filter((task) => task.status === "done")).toHaveLength(1));
+        agents.forget("u1");
+        expect(agents.list("u1")).toEqual([]);
+        expect(agents.takeUnreported("u1")).toEqual([]);
+        expect(slow.status).toBe("cancelled");
+        expect(agents.running("u2")).toHaveLength(1);
+    });
+
     it("lets one job send only a few messages", async () => {
         const refused: string[] = [];
         const agents: BackgroundAgents = new BackgroundAgents(

@@ -295,6 +295,20 @@ export class BackgroundAgents {
         return true;
     }
 
+    /** Stops the user's running tasks and drops every task of theirs, done or not: a fresh start. */
+    forget(userId: string): void {
+        for (const [id, entry] of this.tasks) {
+            if (entry.task.userId !== userId) continue;
+            if (entry.task.status === "running") {
+                entry.task.status = "cancelled";
+                entry.task.finishedAt = new Date();
+                entry.controller.abort();
+            }
+            this.tasks.delete(id);
+        }
+        this.save();
+    }
+
     cancel(userId: string, id: string): boolean {
         const entry = this.tasks.get(id);
         if (!entry || entry.task.userId !== userId || entry.task.status !== "running") return false;
