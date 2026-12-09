@@ -31,6 +31,30 @@ describe("BackgroundAgents", () => {
         expect(agents.takeUnreported("u1")).toHaveLength(0);
     });
 
+    it("asks the user a choice and waits for the answer the chat passes on, without counting it", async () => {
+        const sent: string[] = [];
+        let answer: string | undefined;
+        const agents: BackgroundAgents = new BackgroundAgents(
+            async (task) => {
+                answer = await agents.ask(task.id, "Which one?\n1. 14 Dec 09:00\n2. 15 Dec 10:00", Date.now() + 5_000);
+                return "";
+            },
+            async (_userId, text) => {
+                sent.push(text);
+            },
+            1,
+        );
+        const task = agents.spawn("u1", { title: "Book", brief: "passport" });
+        await vi.waitFor(() => expect(task.asking).toContain("Which one?"));
+        // The chat sees the question, and passes the user's reply on.
+        expect(agents.message("u1", task.id, "the second")).toBe(true);
+        await vi.waitFor(() => expect(task.status).toBe("done"));
+        expect(answer).toBe("the second");
+        expect(task.asking).toBeUndefined();
+        expect(sent).toEqual([expect.stringContaining("Which one?")]);
+        expect(task.updates).toEqual([]);
+    });
+
     it("lets one job send only a few messages", async () => {
         const refused: string[] = [];
         const agents: BackgroundAgents = new BackgroundAgents(

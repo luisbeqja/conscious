@@ -55,6 +55,8 @@ export interface TaskAgent {
 
 // Time to send the result once the deadline has passed, before the run is stopped.
 const GRACE_MS = 3 * 60_000;
+// How often a task waiting on the user's answer looks for it.
+const ASK_POLL_MS = 500;
 
 export interface BackgroundTask {
     id: string;
@@ -79,6 +81,8 @@ export interface BackgroundTask {
     messages: string[];
     /** What it sent the user, in order: updates while it worked, then its result. */
     updates: string[];
+    /** A question it asked the user and is waiting on, so the chat passes the answer on. */
+    asking?: string;
     /** How many times a restart of Conscious made it start over. */
     restarts: number;
     /** Has the orchestrator been told how it ended? It is, once, in the next message's context. */
@@ -256,6 +260,30 @@ export class BackgroundAgents {
         const task = this.tasks.get(id)?.task;
         if (task?.status !== "running") throw new Error("This task is not running any more.");
         await this.notify(task.userId, text);
+    }
+
+    /**
+     * Asks the user something only they can answer and waits for it: the chat passes their reply on
+     * with message(). Not counted among the job's messages. Resolves with the reply, or undefined
+     * when none came before `until`.
+     */
+    async ask(id: string, question: string, until: number, signal?: AbortSignal): Promise<string | undefined> {
+        const task = this.tasks.get(id)?.task;
+        if (task?.status !== "running") throw new Error("This task is not running any more.");
+        const from = task.messages.length;
+        task.asking = question;
+        this.changed(task);
+        try {
+            await this.notify(task.userId, question);
+            while (Date.now() < until && !signal?.aborted && task.status === "running") {
+                if (task.messages.length > from) return task.messages.slice(from).join("\n");
+                await new Promise((done) => setTimeout(done, ASK_POLL_MS));
+            }
+            return undefined;
+        } finally {
+            task.asking = undefined;
+            this.changed(task);
+        }
     }
 
     /** Passes the user's change of plan to a running task; it reads it after its current step. */

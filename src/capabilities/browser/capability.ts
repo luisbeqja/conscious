@@ -669,6 +669,38 @@ export const createBrowserCapability = (
         },
     });
 
+    const askToChoose = defineTool({
+        name: "browser_ask_user_to_choose",
+        label: "Ask the user to choose",
+        description:
+            "In a background job, ask the user to pick one of the options the page offers (dates and times, offices) and wait for their answer. Ask before you pick, never after: a picked time is held and runs out. Returns their answer.",
+        effect: "draft",
+        parameters: Type.Object({
+            question: Type.String({ description: 'Short, in the user\'s language, e.g. "Which one do I book?"' }),
+            options: Type.Array(Type.String(), {
+                minItems: 2,
+                maxItems: 12,
+                description: 'What they can choose, as they read it, e.g. "Mon 14 Dec, 09:00 (2 places)".',
+            }),
+        }),
+        execute: async (params, context) => {
+            if (!context.askUser) throw new Error("Only a background job asks this way; in the chat, just ask.");
+            const list = params.options.map((option, index) => `${index + 1}. ${option}`).join("\n");
+            const answer = await context.askUser(`${params.question.trim()}\n${list}`);
+            return answer
+                ? {
+                      data: { answer, options: params.options },
+                      guidance:
+                          "Pick the option they meant (a number is its place in the list) and go on at once. If it matches none, take the closest and say which in your result.",
+                  }
+                : {
+                      data: { answer: null },
+                      guidance:
+                          "They did not answer in time. Take the first option and go on, and say so in your result.",
+                  };
+        },
+    });
+
     const act = defineTool({
         name: "browser_ask_user_to_act",
         label: "Ask the user to act",
@@ -748,6 +780,7 @@ export const createBrowserCapability = (
                 signIn,
                 approveInApp,
                 act,
+                askToChoose,
             ].map((tool): RegisteredTool => ({ ...tool, backgroundOnly: true })),
             readGuide,
         ],
