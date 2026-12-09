@@ -17,6 +17,11 @@ export interface ToolContext {
     background?: BackgroundAgents;
     /** Puts a message in front of the user, wherever they are. The only way anything an agent writes reaches them. */
     say?: (text: string) => Promise<void>;
+    /**
+     * In a background job: sends the user a link they need for their part (a sign-in, a step only they
+     * can take). Not counted among the job's messages, and not its answer.
+     */
+    handOff?: (text: string) => Promise<void>;
     /** The notebook of the agent doing this job. Only for the agent that writes the job's answer. */
     notebook?: { save(notes: string): Promise<void> };
     /** The last messages of the chat, handed to a background task so it knows what led to it. */

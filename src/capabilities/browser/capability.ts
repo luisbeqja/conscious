@@ -6,7 +6,7 @@ import type { LiveViews } from "../../browser/live-view.js";
 import { type AppApproval, appApproval, appProviders } from "../../browser/spid.js";
 import { promptFile } from "../../prompts/prompt-file.js";
 import type { SandboxProvider } from "../../sandbox/sandbox.js";
-import { type Capability, defineTool, type ToolContext, type ToolOutput } from "../types.js";
+import { type Capability, defineTool, type RegisteredTool, type ToolContext, type ToolOutput } from "../types.js";
 import { guideFor, SITE_GUIDES } from "./sites/index.js";
 
 // A page is read in parts this long; the tree of a big page runs to hundreds of thousands.
@@ -36,6 +36,14 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 const ref = Type.String({ description: "The element's ref from the page, like e12." });
+
+/** In a background job the tool sends the hand-off link itself; the agent writes what goes before it. */
+const handOffMessage = Type.Optional(
+    Type.String({
+        description:
+            "In a background job only: the short message that goes with the link, in the user's language (the link is added at the end). In the chat, send the link yourself as the result says.",
+    }),
+);
 
 /** How Conscious goes on by itself once the user did their part outside the chat. */
 export interface BrowserWatching {
@@ -105,6 +113,34 @@ export const createBrowserCapability = (
         })();
         return true;
     };
+    /**
+     * In a background job nothing wakes the agent later, and the chat goes on without it: it sends the
+     * user the link itself, then waits here until the page moves on (or the time runs out, or the job stops).
+     */
+    const waitInJob = async (
+        context: ToolContext,
+        message: string,
+        until: number,
+        moved: (url: string) => boolean,
+    ): Promise<string | undefined> => {
+        const send = context.handOff ?? context.say;
+        if (!send) throw new Error("No way to reach the user from this job.");
+        await send(message);
+        while (Date.now() < until && !context.signal?.aborted) {
+            await new Promise((done) => setTimeout(done, pollMs));
+            const url = await browsers
+                .forUser(context.userId)
+                .then(async (session) => (await session.tab()).url())
+                .catch(() => undefined);
+            if (url && moved(url)) return url;
+        }
+        return undefined;
+    };
+    /** A sub-agent: no chat of its own to be woken in, so it waits for the user's part in the tool. */
+    const inJob = (context: ToolContext): boolean => !context.background && Boolean(context.handOff ?? context.say);
+    const linkMessage = (written: string | undefined, fallback: string, link: string) =>
+        `${(written ?? "").trim() || fallback} ${link}`;
+
     // The last tree each user's agent read, so it can read on without the page shifting under it.
     const trees = new Map<string, { url: string; text: string }>();
 
@@ -325,6 +361,52 @@ export const createBrowserCapability = (
         },
     });
 
+    const choose = defineTool({
+        name: "browser_select_option",
+        label: "Pick from a list",
+        description:
+            'Pick an option of a drop-down list (a combobox in the page tree) by what it says, like "Me stesso". Clicking a list never picks anything, and its options can show with no name in the page: without `option`, or when none matches, this returns the options as a person reads them. An option that declares something in the user\'s name, or that pays, books or sends, is refused like a click.',
+        effect: "draft",
+        parameters: Type.Object({
+            ref,
+            option: Type.Optional(
+                Type.String({ description: "The option's text, as listed. Leave it out to list them." }),
+            ),
+        }),
+        execute: async (params, context) => {
+            const tab = await tabFor(context);
+            const list = await tab.options(params.ref);
+            const wanted = (params.option ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+            const exact = list.options.findIndex((option) => option.toLowerCase() === wanted);
+            const partial = list.options.filter((option) => wanted && option.toLowerCase().includes(wanted));
+            const index =
+                exact >= 0
+                    ? exact
+                    : partial.length === 1
+                      ? list.options.findIndex((option) => option === partial[0])
+                      : -1;
+            const offered = { question: list.question, options: list.options, selected: list.options[list.selected] };
+            if (index < 0) {
+                return {
+                    data: offered,
+                    guidance: wanted
+                        ? `No option says "${params.option}". Pick one of these, by its text.`
+                        : "Pick one of these with browser_select_option, by its text.",
+                };
+            }
+            const label = list.options[index] ?? "";
+            const element = await tab.inspect(params.ref);
+            // The option is what gets chosen, and the list's question is what it answers.
+            const picked = { ...element, name: label, navigates: false, submitsForm: false, group: list.question };
+            const why = clickIsCommit(picked);
+            if (why) throw commitRefused(label, why);
+            const declares = clickIsDeclaration(picked);
+            if (declares) throw declarationRefused(label, declares);
+            await tab.select(params.ref, index);
+            return { data: { picked: label, ...(await look(context, tab)) } };
+        },
+    });
+
     const press = defineTool({
         name: "browser_press_key",
         label: "Press a key",
@@ -441,8 +523,35 @@ export const createBrowserCapability = (
     });
 
     /** Sends the user to their SPID app, and goes on by itself once the page moves past the sign-in. */
-    const handToApp = (context: ToolContext, tab: BrowserTab, approval: AppApproval): ToolOutput => {
+    const handToApp = async (
+        context: ToolContext,
+        tab: BrowserTab,
+        approval: AppApproval,
+        message?: string,
+    ): Promise<ToolOutput> => {
         const from = withoutHash(tab.url());
+        if (inJob(context)) {
+            const minutes = Math.max(1, Math.round(approval.lifetimeSeconds / 60));
+            const url = await waitInJob(
+                context,
+                linkMessage(
+                    message,
+                    `Tap this to approve the sign-in in the ${approval.app} app (about ${minutes} min):`,
+                    approval.link,
+                ),
+                Date.now() + (approval.lifetimeSeconds + 30) * 1000,
+                (now) => withoutHash(now) !== from,
+            );
+            return url
+                ? {
+                      data: { approved: true, url },
+                      guidance: `They approved in the ${approval.app} app and your browser moved on. Read the page and go on with the job; don't ask them about it.`,
+                  }
+                : {
+                      data: { approved: false, url: tab.url() },
+                      guidance: `They did not approve in time. Reload the provider's page (or press its button for a new code) and call browser_ask_user_to_approve_in_app once more; if that runs out too, end the job saying where you got to.`,
+                  };
+        }
         const watched = watch(
             context.userId,
             Date.now() + (approval.lifetimeSeconds + 60) * 1000,
@@ -483,6 +592,7 @@ export const createBrowserCapability = (
                 }),
             ),
             site: Type.String({ description: "The site's name, as the user knows it." }),
+            message: handOffMessage,
         }),
         execute: async (params, context) => {
             const url = params.url?.trim();
@@ -502,10 +612,27 @@ export const createBrowserCapability = (
             // On a SPID provider whose app can approve the sign-in, that link is better on a phone.
             const transaction = await tab.spidTransaction().catch(() => undefined);
             const approval = transaction && appApproval(transaction);
-            if (approval) return handToApp(context, tab, approval);
+            if (approval) return handToApp(context, tab, approval, params.message);
             const { link } = liveViews.open(context.userId, await session.liveView());
             const from = tab.url();
             const host = hostOf(from);
+            if (inJob(context)) {
+                const url = await waitInJob(
+                    context,
+                    linkMessage(params.message, `Sign in to ${params.site} here, in my browser:`, link),
+                    Date.now() + LIVE_VIEW_MINUTES * 60_000,
+                    (now) => hostOf(now) !== host,
+                );
+                return url
+                    ? {
+                          data: { signedIn: true, url },
+                          guidance: "They signed in. Read the page and go on with the job.",
+                      }
+                    : {
+                          data: { signedIn: false },
+                          guidance: "They did not sign in in time. End the job saying where you got to.",
+                      };
+            }
             // Signing in moves through the provider's own pages; the user is done when the site's own comes back.
             const watched = watchLiveView(
                 context,
@@ -526,10 +653,10 @@ export const createBrowserCapability = (
     const approveInApp = defineTool({
         name: "browser_ask_user_to_approve_in_app",
         label: "Ask the user to approve in their SPID app",
-        description: `On an identity provider's SPID sign-in page in your browser, the one that shows a QR code: get a link that opens the provider's app on the user's phone, on this very sign-in. They tap it, approve in the app, and the page goes on by itself. Use it instead of the live view whenever the provider is one of: ${appProviders().join(", ")}. The user is on their phone and cannot scan a QR code on it.`,
+        description: `On an identity provider's SPID sign-in page in your browser, the one that shows a QR code: get a link that opens the provider's app on the user's phone, on this very sign-in. They tap it, approve in the app, and the page goes on by itself. Use it instead of the live view whenever the provider is one of: ${appProviders().join(", ")}. The user is on their phone and cannot scan a QR code on it. In a background job it sends them the link itself and returns once they approved.`,
         effect: "draft",
-        parameters: Type.Object({}),
-        execute: async (_params, context) => {
+        parameters: Type.Object({ message: handOffMessage }),
+        execute: async (params, context) => {
             const tab = await tabFor(context);
             const transaction = await tab.spidTransaction();
             const approval = transaction && appApproval(transaction);
@@ -538,7 +665,7 @@ export const createBrowserCapability = (
                     "This page waits for no app sign-in Conscious knows. Open the identity provider's sign-in page first; for another provider, use browser_ask_user_to_sign_in.",
                 );
             }
-            return handToApp(context, tab, approval);
+            return handToApp(context, tab, approval, params.message);
         },
     });
 
@@ -553,11 +680,34 @@ export const createBrowserCapability = (
                 description:
                     'What they are asked to do there, in plain words, e.g. "allow Poste to pass your tax code to the Anagrafe".',
             }),
+            message: handOffMessage,
         }),
         execute: async (params, context) => {
             const session = await browsers.forUser(context.userId);
             const { link } = liveViews.open(context.userId, await session.liveView());
             const from = (await session.tab()).url();
+            if (inJob(context)) {
+                const url = await waitInJob(
+                    context,
+                    linkMessage(
+                        params.message,
+                        `Your turn, it's your choice: ${params.what}. Do it here and I'll go on:`,
+                        link,
+                    ),
+                    Date.now() + LIVE_VIEW_MINUTES * 60_000,
+                    (now) => withoutHash(now) !== withoutHash(from),
+                );
+                return url
+                    ? {
+                          data: { done: true, url },
+                          guidance: "They did their part and the page moved on. Read it and go on with the job.",
+                      }
+                    : {
+                          data: { done: false, url: from },
+                          guidance:
+                              "The page did not move while they had the link. End the job: say what is left for them and that the link works a while longer.",
+                      };
+            }
             const watched = watchLiveView(
                 context,
                 from,
@@ -579,21 +729,26 @@ export const createBrowserCapability = (
         summary:
             "Your own browser: open pages, click and type, take screenshots, find and save pictures and files, and use sites the user signed in to.",
         skill: promptFile(import.meta.url, "SKILL.md"),
+        // The chat keeps only the guides, to ask the user what a job needs. A job in the browser takes
+        // minutes, so it runs as a background task and the chat stays free to answer meanwhile.
         tools: [
-            open,
-            read,
-            click,
-            download,
-            type,
-            press,
-            scroll,
-            back,
-            screenshot,
-            findImages,
-            saveFile,
-            signIn,
-            approveInApp,
-            act,
+            ...[
+                open,
+                read,
+                click,
+                download,
+                type,
+                choose,
+                press,
+                scroll,
+                back,
+                screenshot,
+                findImages,
+                saveFile,
+                signIn,
+                approveInApp,
+                act,
+            ].map((tool): RegisteredTool => ({ ...tool, backgroundOnly: true })),
             readGuide,
         ],
     };

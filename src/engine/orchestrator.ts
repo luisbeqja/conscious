@@ -73,6 +73,8 @@ interface RunOptions {
     harness?: Harness;
     /** How its messages reach the user. */
     say?: ToolContext["say"];
+    /** How the links for the user's part of the job reach them. */
+    handOff?: ToolContext["handOff"];
     /** Who the agent is and what it kept, when an agent of the user's does the job. */
     agent?: string;
     /** Only for the run that writes the job's answer. */
@@ -437,6 +439,7 @@ export class Orchestrator {
                 harness: woken?.harness ?? task.harness,
                 agent: woken?.section,
                 say: (text) => background.tellUser(task.id, text),
+                handOff: (text) => background.handOff(task.id, text),
                 onProgress: (progress) => {
                     if (progress.type === "tool") background.progress(task.id, progress.name);
                 },
@@ -615,6 +618,8 @@ export class Orchestrator {
             timezone,
             scheduler,
             say: limits.say,
+            handOff: limits.handOff,
+            signal: limits.signal,
             notebook: limits.notebook,
             seesImages: runtime.model.input.includes("image"),
         });

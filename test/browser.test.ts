@@ -8,6 +8,7 @@ import type {
     DownloadedFile,
     FoundImage,
     LiveViewTarget,
+    SelectOptions,
 } from "../src/browser/browser.js";
 import {
     clickIsCommit,
@@ -199,6 +200,16 @@ class FakeTab implements BrowserTab {
     async type(ref: string, text: string, submit: boolean) {
         this.steps.push(`type ${ref} ${text}${submit ? " ⏎" : ""}`);
     }
+    /** Drop-down lists by ref. */
+    readonly lists: Record<string, SelectOptions> = {};
+    async options(ref: string) {
+        const list = this.lists[ref];
+        if (!list) throw new Error("not a drop-down list");
+        return list;
+    }
+    async select(ref: string, index: number) {
+        this.steps.push(`select ${ref} ${index}`);
+    }
     async press(key: string) {
         this.steps.push(`press ${key}`);
     }
@@ -292,6 +303,42 @@ describe("the browser tools", () => {
         );
         await expect(call("browser_click", { ref: "e3" })).rejects.toThrow(/card details/);
         expect(tab.steps.filter((step) => step.startsWith("click"))).toEqual(["click e1"]);
+    });
+
+    it("picks from a drop-down list by what its options say, and lists them when asked", async () => {
+        const tab = new FakeTab({ e5: element({ tag: "select", name: "" }) });
+        tab.lists.e5 = { question: "", options: ["Altro richiedente", "Me stesso"], selected: 0 };
+        const { call } = setUp(tab);
+        const listed = await call("browser_select_option", { ref: "e5" });
+        expect(listed.data).toMatchObject({
+            options: ["Altro richiedente", "Me stesso"],
+            selected: "Altro richiedente",
+        });
+        const unknown = await call("browser_select_option", { ref: "e5", option: "Myself" });
+        expect(unknown.guidance).toMatch(/No option says "Myself"/);
+        const picked = (await call("browser_select_option", { ref: "e5", option: " me  stesso" })).data;
+        expect(picked).toMatchObject({ picked: "Me stesso" });
+        await call("browser_select_option", { ref: "e5", option: "altro" });
+        expect(tab.steps.filter((step) => step.startsWith("select"))).toEqual(["select e5 1", "select e5 0"]);
+    });
+
+    it("refuses an option that declares for the user or acts for them, like a click", async () => {
+        const tab = new FakeTab({ e6: element({ tag: "select" }), e7: element({ tag: "select" }) });
+        tab.lists.e6 = {
+            question: "Motivi ostativi alla richiesta del passaporto",
+            options: ["", "No", "Si"],
+            selected: 0,
+        };
+        tab.lists.e7 = { question: "Then", options: ["Keep as draft", "Send now"], selected: 0 };
+        const { call } = setUp(tab);
+        await expect(call("browser_select_option", { ref: "e6", option: "No" })).rejects.toThrow(
+            /would declare something in the user's name/,
+        );
+        await expect(call("browser_select_option", { ref: "e7", option: "Send now" })).rejects.toThrow(
+            /would act for the user/,
+        );
+        await call("browser_select_option", { ref: "e7", option: "Keep as draft" });
+        expect(tab.steps.filter((step) => step.startsWith("select"))).toEqual(["select e7 0"]);
     });
 
     it("types and searches, but never a password or a card, and never submits a card form", async () => {
@@ -518,6 +565,60 @@ describe("the browser tools", () => {
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(resumed).toHaveLength(1);
         expect(resumed[0]?.note).toMatch(/allow Poste to pass your tax code/);
+    });
+
+    it("in a background job, sends the PosteID link itself and returns once the user approved", async () => {
+        const tab = new FakeTab();
+        tab.address = "https://posteid.poste.it/jod-login-schema/login.jsp";
+        tab.transaction = { host: "posteid.poste.it", id: "4e7e85293eab46ad9f14f330f1ece5d8", lifetimeSeconds: 120 };
+        const resumed: { userId: string; note: string; since: number }[] = [];
+        const { tool, context } = setUp(tab, true, resumed);
+        const said: string[] = [];
+        const job = { ...context, say: async (text: string) => void said.push(text) };
+        const waiting = tool("browser_ask_user_to_approve_in_app").execute({ message: "Approve here:" } as never, job);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(said).toEqual([
+            "Approve here: https://appregistry-posteid.mobile.poste.it/jod-login-schema/btcs/pid/access/v1/?tranId=4e7e85293eab46ad9f14f330f1ece5d8",
+        ]);
+        tab.address = "https://posteid.poste.it/jod-login-schema/consent.jsp";
+        const output = await waiting;
+        expect(output.data).toMatchObject({ approved: true });
+        expect(output.guidance).toMatch(/go on with the job/);
+        // The job goes on itself: nothing wakes the chat.
+        expect(resumed).toEqual([]);
+    });
+
+    it("in a background job, hands a declaration over and waits, and says so when the page never moved", async () => {
+        const tab = new FakeTab();
+        tab.address = "https://passaportonline.poliziadistato.it/cittadino/a/sc/wizardAppuntamentoCittadino/altreInfo";
+        const { tool, context } = setUp(tab, true, []);
+        const said: string[] = [];
+        const stop = new AbortController();
+        const job = { ...context, say: async (text: string) => void said.push(text), signal: stop.signal };
+        const waiting = tool("browser_ask_user_to_act").execute(
+            { what: "answer the last two questions" } as never,
+            job,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(said[0]).toMatch(
+            /^Your turn, it's your choice: answer the last two questions\. .*https:\/\/conscious\.example\/browser\//,
+        );
+        stop.abort();
+        const output = await waiting;
+        expect(output.data).toMatchObject({ done: false });
+    });
+
+    it("leaves the chat only the site guides: work in the browser runs as a background task", () => {
+        const { tool } = setUp(new FakeTab());
+        expect(tool("browser_read_site_guide").backgroundOnly).toBeFalsy();
+        for (const name of [
+            "browser_open_page",
+            "browser_click",
+            "browser_select_option",
+            "browser_ask_user_to_approve_in_app",
+        ]) {
+            expect(tool(name).backgroundOnly).toBe(true);
+        }
     });
 
     it("builds app links only for known providers and well-formed transactions", () => {
