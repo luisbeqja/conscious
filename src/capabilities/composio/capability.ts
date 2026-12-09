@@ -199,6 +199,62 @@ export const createComposioCapability = (
                 parameters: RUN,
                 execute: (params, context) => draft(params, context.userId),
             }),
+            ...(appAllowed("googlecalendar")
+                ? [
+                      defineTool({
+                          name: "calendar_add_block",
+                          label: "Block time in the calendar",
+                          description:
+                              "Put a block of time in the user's own Google Calendar, only theirs: no guests, no invitations, no video call. For a reminder to do something at a set time (book when an office opens, call someone). Ask first, and call it once they said yes.",
+                          // Their own calendar, nobody invited or told: as reversible as a draft.
+                          effect: "draft",
+                          parameters: Type.Object({
+                              title: Type.String(),
+                              start: Type.String({
+                                  description: "Local date and time, e.g. 2026-12-10T08:00, in the user's timezone.",
+                              }),
+                              minutes: Type.Optional(Type.Integer({ minimum: 5, maximum: 480, default: 30 })),
+                              notes: Type.Optional(Type.String({ description: "What to do, with any link." })),
+                              remindMinutesBefore: Type.Optional(
+                                  Type.Integer({ minimum: 0, maximum: 1440, default: 10 }),
+                              ),
+                          }),
+                          execute: async (params, context) => {
+                              const start = params.start.trim().slice(0, 16);
+                              if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start)) {
+                                  return { data: { error: "start must look like 2026-12-10T08:00" } };
+                              }
+                              const result = await composio.run(context.userId, "GOOGLECALENDAR_CREATE_EVENT", {
+                                  calendar_id: "primary",
+                                  summary: params.title,
+                                  start_datetime: `${start}:00`,
+                                  timezone: context.timezone,
+                                  event_duration_hour: 0,
+                                  event_duration_minutes: params.minutes ?? 30,
+                                  ...(params.notes ? { description: params.notes } : {}),
+                                  attendees: [],
+                                  send_updates: "none",
+                                  create_meeting_room: false,
+                                  reminders: {
+                                      useDefault: false,
+                                      overrides: [{ method: "popup", minutes: params.remindMinutesBefore ?? 10 }],
+                                  },
+                              });
+                              if (!result.ok) {
+                                  return {
+                                      data: { error: result.error ?? "Google Calendar refused it" },
+                                      guidance:
+                                          "If Google Calendar isn't connected, send the link from composio_connect_app (googlecalendar) and try once more when they say they're done.",
+                                  };
+                              }
+                              return {
+                                  data: { created: true, start, timezone: context.timezone, title: params.title },
+                                  guidance: "It's in their calendar. Confirm the day and time in a few words.",
+                              };
+                          },
+                      }),
+                  ]
+                : []),
             defineTool({
                 name: "composio_take_action",
                 label: "Act in an app",
