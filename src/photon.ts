@@ -83,7 +83,7 @@ const invite = inviteCommands({
 });
 const linkMac =
     mac && macCommands({ ...mac, publicUrl: config.vault.publicUrl, isOwner: (userId) => owners.has(userId) });
-const conversation = conversationCommands(orchestrator);
+const conversation = conversationCommands(orchestrator, (userId, text) => notify(userId, text));
 const command: Command = (userId, text) =>
     conversation(userId, text) ?? invite(userId, text) ?? linkMac?.(userId, text);
 // A Mac's QR opens the chat with its code ready to send, on Telegram or WhatsApp.
