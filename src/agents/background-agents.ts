@@ -248,6 +248,16 @@ export class BackgroundAgents {
         await this.notify(task.userId, text);
     }
 
+    /**
+     * Sends the user a link they need for their part of a job (approve a sign-in, a step only they can
+     * take). It is not the job's answer, so it does not count among its messages.
+     */
+    async handOff(id: string, text: string): Promise<void> {
+        const task = this.tasks.get(id)?.task;
+        if (task?.status !== "running") throw new Error("This task is not running any more.");
+        await this.notify(task.userId, text);
+    }
+
     /** Passes the user's change of plan to a running task; it reads it after its current step. */
     message(userId: string, id: string, text: string): boolean {
         const task = this.tasks.get(id)?.task;

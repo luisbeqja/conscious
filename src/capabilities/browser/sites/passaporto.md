@@ -1,6 +1,6 @@
 # Agenda Passaporto, the Polizia di Stato's passport bookings (passaportonline.poliziadistato.it)
 
-Where an Italian citizen books the appointment to apply for, or renew, a passport at a Questura. Checked on 6 December 2026, up to the last step, without booking.
+Where an Italian citizen books the appointment to apply for, or renew, a passport at a Questura. Checked on 6 December 2026, up to the last step, without booking; step 1 again on 9 December.
 
 ## Before you start
 
@@ -17,13 +17,13 @@ Where an Italian citizen books the appointment to apply for, or renew, a passpor
 
 1. Do it yourself, without browser_ask_user_to_sign_in: open `https://passaportonline.poliziadistato.it/cittadino/n/sc/loginCittadino` with browser_open_page, close the notice with "OK", click "Entra con SPID", then the user's provider ("Accedi a SPID con Poste"). The provider's address carries a one-time state, so there is no direct link to open instead.
 2. On Poste ID's page, use browser_ask_user_to_approve_in_app.
-3. You land on "Ciao <NAME>!" with their appointments. "Nuova richiesta" → "Passaporto Elettronico" opens the wizard: `https://passaportonline.poliziadistato.it/cittadino/a/sc/wizardAppuntamentoCittadino/home`.
+3. You land on "Ciao <NAME>!" with their appointments. A modal "Informativa privacy" may cover it: tick the checkbox `Accetto "termini privacy"` (the box, not the link inside its label, which opens the privacy page) and press "Conferma"; reading the notice is part of using the site. "Nuova richiesta" opens a small menu: click it and "Passaporto Elettronico" in one browser_click with `next`. The wizard's form loads a few seconds later (the address moves on to `.../sceltaComune`), so the page you get back may still show only the menu: call browser_read_page next, never click the menu again. Clicking "Nuova richiesta" again only starts over and wastes a minute each time.
 
 ## The wizard, step by step
 
-1. **Who and where.** Choose "Me stesso" in the first menu: name, tax code, birth and residence fill in from SPID. "Dove si vuole richiedere il documento?": "Provincia di residenza", or "Provincia di domicilio" and type the comune (pick it from the suggestions). "Continua".
-2. **Office.** A table of offices with their first free date. Select one, "Continua".
-3. **Date and time.** Free days are the ones you can click in the calendar; each time shows "posti : N". **Picking a time holds it for 15 minutes**: fill the rest at once, don't stop to ask.
+1. **Who and where.** The first field is a drop-down list ("Altro richiedente" / "Me stesso"); in the page tree its "Me stesso" option has no name. Pick it with browser_select_option option="Me stesso" (a click never picks it): name, tax code, birth and residence then fill in from SPID. Never ask the user for them. "Dove si vuole richiedere il documento?": "Provincia di residenza", or "Provincia di domicilio" and type the comune (pick it from the suggestions). "Continua".
+2. **Office.** A table of offices with their first free date ("PRIMA DISPONIBILITÀ"). It loads a few seconds after the page: if it says there is no office with free dates, read the page again (twice, a few seconds apart) before you believe it. Select one ("Seleziona sede"), "Continua".
+3. **Date and time.** Days you can't pick read "(disabled)"; today comes selected, usually with no slot you can take. Click the first day after today that isn't disabled on its own (no `next`: the times are drawn again for that day, so refs read before are gone), and read the times in the result: a free one reads "HH:MM posti : N". No such time: click the next day. Then click the free time's cell, and "Continua" in its own click once the page shows it enabled (it stays disabled until a time is picked). "L'appuntamento selezionato non è più disponibile" means someone took that slot: press "Chiudi", the page reloads with what is left, and pick another. After three slots in a row like that, stop and tell the user the office has nothing free right now, with the dates you saw. **Picking a time holds it for 15 minutes**: fill the rest at once, don't stop to ask.
 4. **Details.** Eye colour, height, marital status, address and house number, email and phone (already filled), ID document type and number. Then two questions: **"Ha Figli Minori"** and **"Motivi Ostativi alla Richiesta del Passaporto"** (a court order, a conviction or unpaid child support that stops them from having one). These are the user's own declarations: the guard refuses them even when the user told you the answer. Fill in everything else, then call browser_ask_user_to_act: ask them to answer those two questions and press "Continua". You go on by yourself once the page moves.
 5. **Parents.** Only for a minor; skipped otherwise.
 6. **Collection.** "Ritiro presso Ufficio Passaporti" (an email says when it is ready) or "Spedizione con le Poste Italiane" (paid; recipient and address).

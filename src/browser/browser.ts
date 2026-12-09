@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Sandbox as Desktop } from "@e2b/desktop";
-import { type Browser, chromium, type Download, type Page } from "playwright-core";
+import { type Browser, chromium, type Download, type Locator, type Page } from "playwright-core";
 import type { ElementInfo } from "./guard.js";
 import type { SpidTransaction } from "./spid.js";
 
@@ -20,6 +20,14 @@ export interface DownloadedFile {
 }
 
 /** The one tab the agent works in. Playwright drives it; tests use a fake. */
+/** A drop-down list: what it asks and the options it offers, in order. */
+export interface SelectOptions {
+    question: string;
+    options: string[];
+    /** The option chosen now, by index. */
+    selected: number;
+}
+
 export interface BrowserTab {
     goto(url: string): Promise<void>;
     url(): string;
@@ -34,6 +42,10 @@ export interface BrowserTab {
      */
     click(ref: string, waitForFileMs?: number): Promise<DownloadedFile | undefined>;
     type(ref: string, text: string, submit: boolean): Promise<void>;
+    /** The options of a drop-down list (a `<select>`) as a person reads them, and the question it asks. */
+    options(ref: string): Promise<SelectOptions>;
+    /** Picks the option at `index` of a drop-down list, as a person would. */
+    select(ref: string, index: number): Promise<void>;
     press(key: string): Promise<void>;
     scroll(direction: "up" | "down"): Promise<void>;
     back(): Promise<void>;
@@ -67,6 +79,7 @@ export interface BrowserProvider {
 }
 
 const STEP_MS = 15_000;
+const SETTLE_MS = 700;
 // Runs in the page, once: blobs the page makes are kept a minute after it revokes them, so a file it
 // hands the browser and drops at once can still be read from here.
 const KEEP_BLOBS = `(() => {
@@ -107,7 +120,22 @@ export class PlaywrightTab implements BrowserTab {
         return this.page.title();
     }
 
-    snapshot(): Promise<string> {
+    async snapshot(): Promise<string> {
+        // Date pickers and menus grey out what can't be chosen with a "disabled" class only, which the
+        // page tree doesn't show: say it the accessible way, so the agent doesn't click dead days.
+        await this.page
+            .evaluate(() => {
+                for (const element of Array.from(document.querySelectorAll(".disabled:not([aria-disabled])"))) {
+                    element.setAttribute("aria-disabled", "true");
+                    // A table cell or a plain box can't show "disabled" in the tree: put it in its name.
+                    const text = (element.textContent ?? "").trim();
+                    const plain = ["td", "li", "span", "div"].includes(element.tagName.toLowerCase());
+                    if (plain && text && text.length <= 30 && !element.hasAttribute("aria-label")) {
+                        element.setAttribute("aria-label", `${text} (disabled)`);
+                    }
+                }
+            })
+            .catch(() => undefined);
         return this.page.ariaSnapshot({ mode: "ai", timeout: STEP_MS });
     }
 
@@ -212,7 +240,30 @@ export class PlaywrightTab implements BrowserTab {
         };
         this.page.on("download", started);
         try {
-            await this.page.getByRef(ref).click({ timeout: STEP_MS });
+            const target = this.page.getByRef(ref);
+            // Styled checkboxes and radios keep the real input far off the page and draw a box beside
+            // their label, so a pointer can never reach them: click those in the page, as a person's
+            // click on the drawn box would.
+            const drawnElsewhere = await target
+                .evaluate((element: Element) => {
+                    const input = element as HTMLInputElement;
+                    if (element.tagName.toLowerCase() !== "input" || !["checkbox", "radio"].includes(input.type)) {
+                        return false;
+                    }
+                    const box = element.getBoundingClientRect();
+                    return box.right <= 0 || box.bottom <= 0 || getComputedStyle(element).opacity === "0";
+                })
+                .catch(() => false);
+            // A disabled button waits for something earlier on the page: say so at once, not after a timeout.
+            if (await target.isDisabled({ timeout: 2_000 }).catch(() => false)) {
+                throw new Error(
+                    "Not clicked: it is disabled. The page wants something first (a choice or a field above it): read the page and do that, then click it again.",
+                );
+            }
+            const covered = await this.coveredBy(target);
+            if (covered) throw covered;
+            if (drawnElsewhere) await target.evaluate((element: Element) => (element as HTMLElement).click());
+            else await target.click({ timeout: STEP_MS });
             await this.settle();
             if (!download && waitForFileMs > 0) {
                 download = await this.page.waitForEvent("download", { timeout: waitForFileMs }).catch(() => undefined);
@@ -234,6 +285,31 @@ export class PlaywrightTab implements BrowserTab {
         }
         if (bytes.length > MAX_DOWNLOAD_BYTES) throw new Error("The file is over 20 MB: too big to keep.");
         return { name, bytes };
+    }
+
+    /**
+     * A dialog that opened over the page after the agent last read it ("this slot is no longer
+     * available") swallows clicks: say what it says, so the agent deals with it instead of retrying.
+     */
+    private async coveredBy(target: Locator): Promise<Error | undefined> {
+        // Runs in the page: the open dialog the element is not part of, if any.
+        const said = await target
+            .evaluate((element: Element) => {
+                const open = Array.from(document.querySelectorAll("dialog[open], [aria-modal=true], .modal.show")).find(
+                    (box) =>
+                        !box.contains(element) &&
+                        ((box as HTMLElement).offsetParent !== null || getComputedStyle(box).position === "fixed") &&
+                        getComputedStyle(box).display !== "none" &&
+                        getComputedStyle(box).visibility !== "hidden",
+                );
+                return open ? (open as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(0, 400) : "";
+            })
+            .catch(() => "");
+        return said
+            ? new Error(
+                  `Not clicked: a dialog opened over the page and says: "${said}". Read the page and answer it (its buttons are there) before going on.`,
+              )
+            : undefined;
     }
 
     /**
@@ -265,6 +341,42 @@ export class PlaywrightTab implements BrowserTab {
             await field.press("Enter", { timeout: STEP_MS });
             await this.settle();
         }
+    }
+
+    options(ref: string): Promise<SelectOptions> {
+        // Runs in the page. Options can hold markup (<option><section> Me stesso </section></option>),
+        // which the page tree shows with no name: read their text here.
+        return this.page.getByRef(ref).evaluate((element: Element) => {
+            if (element.tagName.toLowerCase() !== "select") throw new Error("not a drop-down list");
+            const list = element as HTMLSelectElement;
+            // Else the question is the label, legend or heading just before the list or a box around it.
+            let before = "";
+            for (let box: Element | null = list, up = 0; box && up < 4 && !before; box = box.parentElement, up++) {
+                const previous = box.previousElementSibling;
+                if (previous?.matches("label, legend, h2, h3, h4, h5, p, span")) before = previous.textContent ?? "";
+            }
+            const labelledBy = list.getAttribute("aria-labelledby");
+            const question = (
+                list.labels?.[0]?.textContent ||
+                list.getAttribute("aria-label") ||
+                (labelledBy ? document.getElementById(labelledBy)?.textContent : "") ||
+                before ||
+                ""
+            )
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 200);
+            return {
+                question,
+                options: Array.from(list.options).map((option) => option.text.replace(/\s+/g, " ").trim()),
+                selected: list.selectedIndex,
+            };
+        });
+    }
+
+    async select(ref: string, index: number): Promise<void> {
+        await this.page.getByRef(ref).selectOption({ index }, { timeout: STEP_MS });
+        await this.settle();
     }
 
     async press(key: string): Promise<void> {
@@ -338,6 +450,9 @@ export class PlaywrightTab implements BrowserTab {
     /** Lets a page that keeps loading after its first bytes finish, without waiting forever. */
     private async settle(): Promise<void> {
         await this.page.waitForLoadState("load", { timeout: 5_000 }).catch(() => {});
+        // Single-page apps draw what a click asked for a moment after it (an Angular wizard's next
+        // step, a list fetched from the server): give them that moment before reading the page.
+        await this.page.waitForTimeout(SETTLE_MS);
     }
 }
 
