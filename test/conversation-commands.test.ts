@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackgroundAgents } from "../src/agents/background-agents.js";
+import type { BrowserProvider, BrowserTab } from "../src/browser/browser.js";
 import { createRegistry } from "../src/capabilities/index.js";
 import { conversationCommands } from "../src/conversations/commands.js";
 import { InMemoryConversationStore } from "../src/conversations/store.js";
@@ -49,7 +50,7 @@ describe("/new", () => {
     });
 });
 
-const orchestratorWith = (store: InMemoryConversationStore, sandboxes?: FakeSandboxes) => {
+const orchestratorWith = (store: InMemoryConversationStore, sandboxes?: FakeSandboxes, browsers?: BrowserProvider) => {
     const scheduler = new Scheduler(async () => {});
     // A job that runs until it is cancelled.
     const background = new BackgroundAgents(
@@ -69,6 +70,7 @@ const orchestratorWith = (store: InMemoryConversationStore, sandboxes?: FakeSand
         scheduler,
         background,
         sandboxes,
+        browsers,
     });
     return { orchestrator, scheduler, background };
 };
@@ -134,11 +136,19 @@ describe("/savepoint and /rewind", () => {
         scheduler.stopAll();
     });
 
-    it("goes back to the save point with an empty conversation and no background work, and keeps reminders", async () => {
+    it("goes back to the save point with an empty conversation, no background work and an empty browser page, and keeps reminders", async () => {
         const store = new InMemoryConversationStore();
         await store.save("me", [{ role: "user", content: "the rehearsal", timestamp: 1 }]);
         const sandboxes = new FakeSandboxes();
-        const { orchestrator, scheduler, background } = orchestratorWith(store, sandboxes);
+        const visited: string[] = [];
+        const tab = { goto: async (url: string) => void visited.push(url) } as unknown as BrowserTab;
+        const browsers: BrowserProvider = {
+            forUser: async () => ({
+                tab: async () => tab,
+                liveView: async () => ({ origin: "", headers: {}, password: "" }),
+            }),
+        };
+        const { orchestrator, scheduler, background } = orchestratorWith(store, sandboxes, browsers);
         const task = background.spawn("me", { title: "flights", brief: "find flights" });
         const reminder = scheduler.add({
             userId: "me",
@@ -154,6 +164,7 @@ describe("/savepoint and /rewind", () => {
         expect(await store.load("me")).toEqual([]);
         expect(background.running("me").map((running) => running.id)).not.toContain(task.id);
         expect(scheduler.list("me").map((kept) => kept.id)).toContain(reminder.id);
+        expect(visited).toEqual(["about:blank"]);
         scheduler.stopAll();
     });
 

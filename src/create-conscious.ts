@@ -269,6 +269,7 @@ export const createConscious = (config: Config, notify: Notify, extra: readonly 
         agents,
         reactor: config.reactions && createReactor(createModelRuntime(config.reactions)),
         tracer: bothTracers(config.tracing && createLangfuseTracer(config.tracing), liveFeed),
+        browsers,
     });
     /** The Vault page. When a secret is saved, the user hears it in the chat. */
     const vaultPages = vaultHandler({

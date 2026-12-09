@@ -103,7 +103,7 @@ Send `/new` (or `/nuova`) on Telegram or WhatsApp to start over with a clean con
 
 ### Run a demo again from the same start
 
-Send `/savepoint` (or `/salva`) when Conscious knows what it should at the start of a demo. `/rewind` (or `/riavvolgi`) brings it back there: memory and agents as they were saved, a new conversation, background work stopped, and no sign-in it was waiting on goes on by itself. Reminders stay. The save point is one file on your computer (`.conscious/save-point.tgz`); a new `/savepoint` replaces it. It needs a computer (E2B).
+Send `/savepoint` (or `/salva`) when Conscious knows what it should at the start of a demo. `/rewind` (or `/riavvolgi`) brings it back there: memory and agents as they were saved, a new conversation, background work stopped, the browser on an empty page (its sign-ins stay), and no sign-in it was waiting on goes on by itself. Reminders stay. The save point is one file on your computer (`.conscious/save-point.tgz`); a new `/savepoint` replaces it. It needs a computer (E2B).
 
 ### Invite friends
 
