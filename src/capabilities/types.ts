@@ -22,6 +22,11 @@ export interface ToolContext {
      * can take). Not counted among the job's messages, and not its answer.
      */
     handOff?: (text: string) => Promise<void>;
+    /**
+     * In a background job: asks the user a question and waits for their answer, passed on from the
+     * chat. Undefined when they did not answer in time.
+     */
+    askUser?: (question: string) => Promise<string | undefined>;
     /** The notebook of the agent doing this job. Only for the agent that writes the job's answer. */
     notebook?: { save(notes: string): Promise<void> };
     /** The last messages of the chat, handed to a background task so it knows what led to it. */

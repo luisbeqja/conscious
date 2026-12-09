@@ -186,6 +186,11 @@ const describeRunning = (task: BackgroundTask, now: Date): string => {
     }
     const told = task.updates.map((update) => `"${update}"`).join(", ");
     if (told) parts.push(`it already texted the user: ${told}`);
+    if (task.asking) {
+        parts.push(
+            `it asked the user "${task.asking}" and is waiting: pass their answer on with background_message_task, in their words, and only say "ok" yourself`,
+        );
+    }
     return parts.join("; ");
 };
 

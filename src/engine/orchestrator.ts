@@ -75,6 +75,8 @@ interface RunOptions {
     say?: ToolContext["say"];
     /** How the links for the user's part of the job reach them. */
     handOff?: ToolContext["handOff"];
+    /** How it asks the user something and waits for the answer. */
+    askUser?: ToolContext["askUser"];
     /** Who the agent is and what it kept, when an agent of the user's does the job. */
     agent?: string;
     /** Only for the run that writes the job's answer. */
@@ -90,6 +92,9 @@ interface Woken {
     section: string;
     harness: Harness;
 }
+
+// How long a job waits for the user to answer a question it asked.
+const ASK_MINUTES = 10;
 
 export class SentLog {
     private readonly pending = new Map<string, string[]>();
@@ -440,6 +445,12 @@ export class Orchestrator {
                 agent: woken?.section,
                 say: (text) => background.tellUser(task.id, text),
                 handOff: (text) => background.handOff(task.id, text),
+                askUser: async (question) => {
+                    const answer = await background.ask(task.id, question, Date.now() + ASK_MINUTES * 60_000, signal);
+                    // The answer came back from the tool: not again as a note between steps.
+                    read = task.messages.length;
+                    return answer;
+                },
                 onProgress: (progress) => {
                     if (progress.type === "tool") background.progress(task.id, progress.name);
                 },
@@ -619,6 +630,7 @@ export class Orchestrator {
             scheduler,
             say: limits.say,
             handOff: limits.handOff,
+            askUser: limits.askUser,
             signal: limits.signal,
             notebook: limits.notebook,
             seesImages: runtime.model.input.includes("image"),
