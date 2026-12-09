@@ -7,6 +7,7 @@ import {
     type Harness,
 } from "../agents/background-agents.js";
 import { AGENTS_DIR, type AgentStore, dayIn, renderAgentList } from "../agents/resting-agents.js";
+import type { BrowserProvider } from "../browser/browser.js";
 import { notebookCapability } from "../capabilities/agents/capability.js";
 import type { CapabilityRegistry } from "../capabilities/registry.js";
 import type { Capability, ToolContext } from "../capabilities/types.js";
@@ -60,6 +61,8 @@ export interface OrchestratorDeps {
     reactor?: Reactor;
     /** Where runs are traced (Langfuse). Without it, nothing is. */
     tracer?: Tracer;
+    /** The users' browsers, so a rewind leaves no page of the old run open. */
+    browsers?: BrowserProvider;
 }
 
 /** How one background run is set up and limited. */
@@ -259,8 +262,23 @@ export class Orchestrator {
             );
             if (back.exitCode !== 0) throw new Error(`could not go back to the save point: ${back.stderr}`);
             await store.save(userId, []);
+            await this.blankBrowser(userId);
             return true;
         });
+    }
+
+    /**
+     * Leaves the user's browser on an empty page, so the next run doesn't start on the old run's last
+     * page (a sign-in that expired, a half-filled form). Sign-ins stay. A failure here is only logged.
+     */
+    private async blankBrowser(userId: string): Promise<void> {
+        const { browsers } = this.deps;
+        if (!browsers) return;
+        try {
+            await (await (await browsers.forUser(userId)).tab()).goto("about:blank");
+        } catch (error) {
+            console.warn(`[orchestrator] could not empty ${userId}'s browser on rewind`, error);
+        }
     }
 
     /** Runs `job` once the answer in progress for the user is done, and before the next message. */
