@@ -178,6 +178,37 @@ describe("Composio", () => {
         expect(tool("composio_write_draft").effect).toBe("draft");
     });
 
+    it("blocks time in the user's own calendar only: no guests, no invitations, no video call", async () => {
+        const { calls, tool } = setup();
+        expect(tool("calendar_add_block").effect).toBe("draft");
+        const output = await tool("calendar_add_block").execute(
+            {
+                title: "Prenotare passaporto",
+                start: "2026-12-10T08:00",
+                notes: "https://passaportonline.poliziadistato.it",
+            },
+            context,
+        );
+        expect(output.data).toMatchObject({ created: true, start: "2026-12-10T08:00" });
+        const sent = calls.find((call) => call.url.endsWith("/execute"))?.body as {
+            tool_slug: string;
+            arguments: Record<string, unknown>;
+        };
+        expect(sent.tool_slug).toBe("GOOGLECALENDAR_CREATE_EVENT");
+        expect(sent.arguments).toMatchObject({
+            calendar_id: "primary",
+            start_datetime: "2026-12-10T08:00:00",
+            timezone: "Europe/Rome",
+            event_duration_minutes: 30,
+            attendees: [],
+            send_updates: "none",
+            create_meeting_room: false,
+            reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 10 }] },
+        });
+        const bad = await tool("calendar_add_block").execute({ title: "x", start: "tomorrow 8am" }, context);
+        expect(bad.data).toMatchObject({ error: expect.stringContaining("2026-12-10T08:00") });
+    });
+
     it("opens a new session when Composio has forgotten the old one", async () => {
         const { calls, tool } = setup({ forgetFirstSession: true });
         await tool("composio_list_apps").execute({}, context);
